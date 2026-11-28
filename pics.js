@@ -1385,6 +1385,60 @@ function setItems(mes, items) {
     }
 }
 
+// ---------- 🔀 每張圖畫過的每一版（2.27.0，一帆 #162：換畫風重畫，舊的那張不要不見） ----------
+// it.vers = [{img, saved, meta, album}]、it.cur = 現在看第幾版；it 本身的 img/meta/album… 永遠是「現在這版」，
+// 所以 ⬇️、🥟、ℹ️、同種子都不用改。只畫過一次的沒有 vers。
+const VER_KEYS = ['img', 'saved', 'meta', 'album', 'cleared'];
+
+function verOf(it) {
+    const v = {};
+    for (const k of VER_KEYS) if (it[k] !== undefined) v[k] = it[k];
+    return v;
+}
+
+/** 現在這版的狀態（存了相簿、被清掉）寫回 vers。 */
+function syncVer(it) {
+    if (it.vers?.length) it.vers[Math.min(it.cur ?? it.vers.length - 1, it.vers.length - 1)] = verOf(it);
+}
+
+function applyVer(it, k) {
+    for (const key of VER_KEYS) delete it[key];
+    Object.assign(it, it.vers[k]);
+    it.cur = k;
+}
+
+/** 換到第 k 版。 */
+function showVer(it, k) {
+    if (!it.vers?.length || k < 0 || k >= it.vers.length) return;
+    syncVer(it);
+    applyVer(it, k);
+}
+
+/** 畫好新的一版：舊的留著，翻到最新這版。 */
+function addVer(it, v) {
+    if (it.vers?.length) syncVer(it); else it.vers = [verOf(it)];
+    it.vers = it.vers.filter(x => x.img);
+    it.vers.push(v);
+    applyVer(it, it.vers.length - 1);
+    if (it.vers.length === 1) { delete it.vers; delete it.cur; }
+}
+
+/** 刪掉現在這版（圖檔不刪，跟 🗑️ 一樣；🧹 會照日期清）。 */
+function dropVer(it) {
+    if (!(it.vers?.length > 1)) return;
+    const k = Math.min(it.cur ?? 0, it.vers.length - 1);
+    it.vers.splice(k, 1);
+    applyVer(it, Math.min(k, it.vers.length - 1));
+    if (it.vers.length === 1) { delete it.vers; delete it.cur; }
+}
+
+/** 這張的每一版（沒有 vers 就是它自己）。 */
+function versOf(it) {
+    if (!it.vers?.length) return [it];
+    syncVer(it);
+    return it.vers;
+}
+
 function saveChat() {
     const ctx = stx();
     try { (ctx?.saveChatDebounced || ctx?.saveChat)?.(); } catch { /* */ }
@@ -1420,12 +1474,22 @@ function itemHtml(it, i) {
     let head;
     if (working) head = `<div class="bzp-pill bzp-busy">${painterHtml(1)} ${label}<span class="bzp-pill-st">・${esc(st)}</span></div>`;
     else if (!it.img) head = `<button class="bzp-pill bzp-todo" data-p="draw">🎨 ${label}${it.cleared ? '<span class="bzp-pill-st">・圖清掉了，可以重畫</span>' : ''}</button>`;
-    else head = `<button class="bzp-pill" data-p="fold">🖼️ ${label} <span class="bzp-caret">${openImg.has(it.id) ? '▾' : '▸'}</span></button>`;
+    else head = `<button class="bzp-pill" data-p="fold">🖼️ ${label}${it.vers?.length > 1 ? `<span class="bzp-pill-st">・${it.vers.length} 版</span>` : ''} <span class="bzp-caret">${openImg.has(it.id) ? '▾' : '▸'}</span></button>`;
     // 畫好的圖摺起來時 tag 也藏起來（tag 裡可能有 🔞 的字）
     const tagOpen = openTag.has(it.id) && (!it.img || openImg.has(it.id));
     const tagBtn = !it.img ? `<button class="bzp-pill-mini ${tagOpen ? 'on' : ''}" data-p="tagview" title="看／改 tag">🏷️</button>` : '';
+    const n = it.vers?.length || 0;
+    const k = Math.min(it.cur ?? n - 1, n - 1);
+    const vers = n > 1 ? `
+        <div class="bzp-vers">
+            <button data-p="vprev" ${k <= 0 ? 'disabled' : ''} title="上一版">‹</button>
+            <span class="bzp-vers-n">${k + 1} / ${n}</span>
+            <button data-p="vnext" ${k >= n - 1 ? 'disabled' : ''} title="下一版">›</button>
+            <span class="bzp-vers-who" data-raw>${esc(it.meta?.artist?.name || '')}</span>
+            <button data-p="vdel" class="bzp-vers-del" title="刪掉這一版">✕ 這版</button>
+        </div>` : '';
     const body = it.img && openImg.has(it.id) ? `
-        <img class="bzp-img" src="${esc(it.img)}" data-p="view" alt="">
+        <img class="bzp-img" src="${esc(it.img)}" data-p="view" alt="">${vers}
         <div class="bzp-actions">
             <button data-p="draw">🔁 重畫</button>
             <button data-p="tagview" class="${tagOpen ? 'bzp-main' : ''}">🏷️ tag</button>
@@ -1587,7 +1651,7 @@ function keepSet() {
 function rememberAlbum(items) {
     const st = store();
     const have = new Set((st.keep || []).map(normPath));
-    const add = items.filter(it => it.album && it.img && !it.img.startsWith('blob:') && !have.has(normPath(it.img))).map(it => normPath(it.img));
+    const add = items.flatMap(versOf).filter(it => it.album && it.img && !it.img.startsWith('blob:') && !have.has(normPath(it.img))).map(it => normPath(it.img));
     if (!add.length) return;
     st.keep = [...have, ...add].slice(-3000);
     saveStore();
@@ -1625,8 +1689,27 @@ export async function cleanOldImages(days = prefs().cleanDays) {
         const items = itemsOf(mes);
         let changed = false;
         for (const it of items) {
-            if (it.img && !it.img.startsWith('blob:') && stamp(it.img) && stamp(it.img) < cutoff && !keep.has(normPath(it.img))) {
-                it.img = null; it.cleared = true; it.album = false; changed = true;
+            const vs = versOf(it);
+            const cur = vs[Math.min(it.cur ?? 0, vs.length - 1)];
+            let hit = false;
+            for (const v of vs) {
+                if (v.img && !v.img.startsWith('blob:') && stamp(v.img) && stamp(v.img) < cutoff && !keep.has(normPath(v.img))) {
+                    v.img = null; v.cleared = true; v.album = false; hit = true;
+                }
+            }
+            if (!hit) continue;
+            changed = true;
+            if (!it.vers?.length) continue;
+            // 有好幾版的：清掉的那幾版拿掉，還在的留著；全清掉了就變回「🎨 畫」
+            const left = it.vers.filter(v => v.img);
+            if (left.length) {
+                it.vers = left;
+                const k = left.indexOf(cur);
+                applyVer(it, k >= 0 ? k : left.length - 1);
+                if (left.length === 1) { delete it.vers; delete it.cur; }
+            } else {
+                delete it.vers; delete it.cur;
+                it.img = null; it.cleared = true; it.album = false;
             }
         }
         if (changed) { setItems(mes, items); renderMes(i); }
@@ -1711,7 +1794,7 @@ export async function recoverLost() {
     let found = 0;
     try {
         const used = new Set();
-        chat.forEach(mes => { if (isHusbandMes(mes)) itemsOf(mes).forEach(it => { if (it.img) used.add(normPath(it.img)); }); });
+        chat.forEach(mes => { if (isHusbandMes(mes)) itemsOf(mes).flatMap(versOf).forEach(it => { if (it.img) used.add(normPath(it.img)); }); });
         // 先找這張卡的資料夾，沒有再全部找
         const folders = [ctx.name2, ...((await stPost('/api/images/folders', {}).catch(() => [])) || []).map(f => (typeof f === 'string' ? f : f?.name))]
             .filter((f, k, a) => f && a.indexOf(f) === k);
@@ -1841,10 +1924,7 @@ export async function drawItem(mesId, itemId, opt = {}) {
         const local = await saveLocal(png, ctx?.name2);
         ({ mes, item } = findItem(mesId, itemId));     // 畫的時候她可能換了 swipe、刪了卡
         if (item) {
-            item.img = local.src;
-            item.saved = local.saved;
-            item.meta = meta;
-            item.album = false;
+            addVer(item, { img: local.src, saved: local.saved, meta, album: false });
             setItems(mes, itemsOf(mes));
             saveChat();
         }
@@ -1862,7 +1942,7 @@ function tellRedrawn(mesId, itemId) {
     let pose = null;
     try { pose = drawPainter('done', 3); } catch { /* 畫不出來就用平常那隻 */ }
     try {
-        const bubble = showBubble(`<div class="xbz-say">🎨 第 ${n} 張重畫好了～</div><div class="baozi-toast-row"><button class="baozi-btn-small baozi-on" data-a="see">👀 看看</button><button class="baozi-btn-small" data-a="bye">好～</button></div>`, { pose });
+        const bubble = showBubble(`<div class="xbz-say">🎨 第 ${n} 張重畫好了～舊的往左翻還在</div><div class="baozi-toast-row"><button class="baozi-btn-small baozi-on" data-a="see">👀 看看</button><button class="baozi-btn-small" data-a="bye">好～</button></div>`, { pose });
         bubble.querySelector('[data-a="bye"]')?.addEventListener('click', closeBubble);
         bubble.querySelector('[data-a="see"]')?.addEventListener('click', () => {
             closeBubble();
@@ -1907,6 +1987,7 @@ async function saveAlbum(mesId, itemId, btn) {
             }).catch(() => {});
         }
         item.album = true;
+        syncVer(item);
         // 存進相簿的不會被 🧹 清掉
         const st = store();
         st.keep = [...new Set([...(st.keep || []), normPath(item.img)])].slice(-3000);
@@ -2089,11 +2170,26 @@ function onZoneClick(ev) {
         renderMes(mesId);
         return;
     }
+    if (a === 'vprev' || a === 'vnext' || a === 'vdel') {
+        const { mes, items, item } = findItem(mesId, itemId);
+        if (!item?.vers?.length) return;
+        if (a === 'vdel') {
+            if (!confirm(t('刪掉這一版？（其他版本留著；存在酒館的圖檔不會刪）'))) return;
+            dropVer(item);
+        } else {
+            showVer(item, (item.cur ?? item.vers.length - 1) + (a === 'vnext' ? 1 : -1));
+        }
+        setItems(mes, items);
+        saveChat();
+        renderMes(mesId);
+        return;
+    }
     if (a === 'view') { viewImage(btn.getAttribute('src')); return; }
     if (a === 'dl') { const { item } = findItem(mesId, itemId); if (item?.img) saveAndTell(item.img, 'baozi-pic'); return; }
     if (a === 'album') { if (!findItem(mesId, itemId).item?.album) saveAlbum(mesId, itemId, btn); return; }
     if (a === 'remove') {
-        if (!confirm(t('拿掉這張？（存在酒館的圖檔不會刪）'))) return;
+        const n = findItem(mesId, itemId).item?.vers?.length || 0;
+        if (!confirm(t(n > 1 ? `拿掉這張（${n} 個版本都拿掉）？（存在酒館的圖檔不會刪）` : '拿掉這張？（存在酒館的圖檔不會刪）'))) return;
         const { mes, items } = findItem(mesId, itemId);
         setItems(mes, items.filter(it => it.id !== itemId));
         saveChat();

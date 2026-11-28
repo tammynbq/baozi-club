@@ -2506,6 +2506,12 @@ body.baozi-powersave .bzp-painter { animation: none; background-position: 100% 0
 .bzp-log-card > * { flex: none; }
 .bzp-log-sent summary { cursor: pointer; }
 .bzp-pill-st { opacity: .7; }
+.bzp-vers { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; flex-wrap: wrap; font-size: .9em; }
+.bzp-vers button { border: 1px solid var(--SmartThemeBorderColor, #ccc); background: transparent; color: inherit; border-radius: 8px; padding: 2px 12px; font-size: 1.1em; line-height: 1.4; cursor: pointer; }
+.bzp-vers button:disabled { opacity: .3; cursor: default; }
+.bzp-vers .bzp-vers-del { font-size: .85em; padding: 2px 8px; opacity: .7; margin-left: auto; }
+.bzp-vers-n { min-width: 3.2em; text-align: center; font-variant-numeric: tabular-nums; }
+.bzp-vers-who { opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 12em; }
 .bzp-pill-mini {
     flex: none; cursor: pointer; font-size: 0.95em; padding: 5px 9px; border-radius: 10px; opacity: .8;
     border: 1px solid var(--SmartThemeBorderColor, rgba(128,128,128,.4)); color: var(--SmartThemeBodyColor, inherit);

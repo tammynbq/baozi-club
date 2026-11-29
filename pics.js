@@ -440,7 +440,9 @@ export function cleanList(text, block = blockSet()) {
  * @returns {body, meta}
  */
 export function buildRequest(tags, opt = {}) {
-    const p = opt.params || currentParams();
+    let p = opt.params || currentParams();
+    // 柏寶繪的 size：portrait 豎、landscape 橫（寬高不對就對調）
+    if ((opt.size === 'portrait' && p.width > p.height) || (opt.size === 'landscape' && p.width < p.height)) p = { ...p, width: p.height, height: p.width };
     const a = opt.artist || currentArtist();
     const model = p.model;
     const v5 = model.includes('diffusion-5');
@@ -510,7 +512,7 @@ export function buildRequest(tags, opt = {}) {
     const meta = {
         artist: { name: a.name, fixedPrompt: a.fixedPrompt, fixedPrompt_end: a.fixedPrompt_end, negativePrompt: a.negativePrompt },
         params: { ...p, seed: String(seed) },
-        model: sendModel, seed, tags, positive, negative, nsfw,
+        model: sendModel, seed, tags, positive, negative, nsfw, ...(opt.size ? { size: opt.size } : {}),
         ...(chars.length ? { chars: chars.map(c => ({ prompt: c.prompt, uc: c.uc, center: c.center })) } : {}),
         at: new Date().toISOString(),
     };
@@ -1010,9 +1012,10 @@ const VAR_ALIASES = {
     角色啟用列表: ['角色啟用列表', '角色启用列表'],
     通用角色啟用列表: ['通用角色啟用列表', '通用角色启用列表'],
     通用服裝啟用列表: ['通用服裝啟用列表', '通用服装启用列表'],
+    外貌庫: ['角色固定外貌库', '角色固定外貌庫', '角色外貌库', '角色外貌庫'],
 };
 
-const THINK = /<(think|thinking|reasoning|imgthink|tag_think|imagesthink)>[\s\S]*?<\/\1>/gi;
+const THINK = /<(think|thinking|reasoning|imgthink|imgthk|tag_think|imagesthink)>[\s\S]*?<\/\1>/gi;
 
 /** 這條提示詞有沒有用到某個變數（簡繁都算）。 */
 function usesVar(text, k) {
@@ -1200,6 +1203,192 @@ function fill(content, vars) {
     return out;
 }
 
+// ============================================================
+// 📇 柏寶繪：回一份 JSON＋角色外貌檔案（2.28.0，一帆 #162）
+// ============================================================
+// 這種預設叫模型回 {"images":[{position:"P2", tag, nl, characters:[{name, tag, nl}], size}], "changes":[…]}：
+// tag 和英文自然語言一起送 NAI 4.5；changes 是模型自己幫新角色建檔、報告染髮剪髮這種永久變化。
+// 跟 image###…### 那套分開（一帆說的）：提示詞是這種的，只認 JSON；不是的，照舊只認 <pic>／image###。
+// 檔案：store().profiles = { global: [🔒 鎖定的，每張卡都用、模型改不動], cards: { [卡]: [沒鎖的] }, seen: {…} }
+
+export const PROFILE_FIELDS = [['sex', '性别'], ['hair', '头发'], ['eyes', '眼睛'], ['skin', '肤色'], ['body', '体型'],
+    ['extra', '特征'], ['outfit', '服装'], ['fandom', '同人']];
+// 要在一行的開頭（柏寶繪的規則裡句子中間也會提到【角色固定外貌库】，那些不是）
+const PROFILE_HEAD = /(?:^|\n)[ \t]*【角色固定外貌[库庫]】[^\n]*\n/;
+
+/** 提示詞是不是柏寶繪那種。 */
+export function isBbh(text) {
+    return PROFILE_HEAD.test(text) || usesVar(text, '外貌庫') || /"position"\s*:\s*"P\d/.test(text);
+}
+
+export function profileBook() {
+    const s = store();
+    s.profiles ??= {};
+    s.profiles.global ??= [];
+    s.profiles.cards ??= {};
+    s.profiles.seen ??= {};
+    return s.profiles;
+}
+
+/** 這張卡看得到的檔案：鎖定的＋這張卡的（同名時鎖定的優先）。 */
+export function profilesFor(key = cardKey()) {
+    const b = profileBook();
+    const card = key ? (b.cards[key] ??= []) : [];
+    const names = new Set(b.global.map(p => p.name));
+    return [...b.global, ...card.filter(p => !names.has(p.name))].filter(p => String(p.name || '').trim());
+}
+
+/** 送給模型的那一塊：- 名字 [locked]: 性别=…, 头发=…, … */
+export function profilesText(key = cardKey()) {
+    const lines = profilesFor(key).map(p => {
+        const f = p.fields || {};
+        const parts = PROFILE_FIELDS.filter(([k]) => String(f[k] || '').trim()).map(([k, label]) => `${label}=${String(f[k]).trim()}`);
+        if (String(p.nl || '').trim()) parts.push(`描述=${p.nl.trim()}`);
+        return `- ${p.name.trim()}${p.locked ? ' [locked]' : ''}: ${parts.join(', ')}`;
+    });
+    return lines.length ? lines.join('\n') : '（暂无）';
+}
+
+const LABEL_KEY = { 性别: 'sex', 性別: 'sex', 头发: 'hair', 頭髮: 'hair', 眼睛: 'eyes', 肤色: 'skin', 膚色: 'skin', 体型: 'body', 體型: 'body',
+    特征: 'extra', 特徵: 'extra', 服装: 'outfit', 服裝: 'outfit', 同人: 'fandom', 描述: 'nl' };
+
+/** 預設裡寫死的那幾行（- 江一帆 [locked]: 性别=1girl, 头发=…）讀成檔案。 */
+export function parseProfileLines(text) {
+    const out = [];
+    for (const line of String(text || '').split('\n')) {
+        const m = line.match(/^\s*-\s*(.+?)\s*(\[locked\])?\s*[:：]\s*(.*)$/i);
+        if (!m) continue;
+        const p = { name: m[1].trim(), locked: !!m[2], fields: {}, nl: '' };
+        const re = new RegExp(`(${Object.keys(LABEL_KEY).join('|')})\\s*=`, 'g');
+        const hits = [...m[3].matchAll(re)];
+        hits.forEach((h, i) => {
+            const v = m[3].slice(h.index + h[0].length, i + 1 < hits.length ? hits[i + 1].index : undefined).replace(/[\s,，]+$/, '').trim();
+            const k = LABEL_KEY[h[1]];
+            if (!v) return;
+            if (k === 'nl') p.nl = v; else p.fields[k] = v;
+        });
+        if (p.name && (p.locked || p.nl || Object.keys(p.fields).length)) out.push(p);
+    }
+    return out;
+}
+
+/** 第一次用這份預設：裡面寫死的檔案搬進來（每個名字只搬一次，她刪掉了不會再冒出來）。 */
+function importProfiles(text, key = cardKey()) {
+    const m = String(text).match(PROFILE_HEAD);
+    if (!m) return;
+    const block = String(text).slice(m.index + m[0].length).split(/\n\s*\n/)[0];
+    const b = profileBook();
+    const card = key ? (b.cards[key] ??= []) : null;
+    let changed = false;
+    for (const p of parseProfileLines(block)) {
+        const seenKey = p.locked ? '*' : key;
+        const seen = (b.seen[seenKey] ??= []);
+        if (seen.includes(p.name) || (!p.locked && !card)) continue;
+        seen.push(p.name);
+        if (!profilesFor(key).some(x => x.name === p.name)) (p.locked ? b.global : card).push(p);
+        changed = true;
+    }
+    if (changed) saveStore();
+}
+
+/** 預設裡【角色固定外貌库】底下那幾行換成檔案現在的內容。 */
+function injectProfiles(content, text) {
+    const m = String(content).match(PROFILE_HEAD);
+    if (!m) return content;
+    const start = m.index + m[0].length;
+    const rest = content.slice(start);
+    const old = rest.match(/^(?:[ \t]*(?:-[^\n]*|（暂无）|（暫無）)[ \t]*(?:\n|$))*/)[0];
+    return content.slice(0, start) + text + '\n' + rest.slice(old.length);
+}
+
+/** 模型回的 changes 寫進檔案：新角色建檔、沒鎖的改欄位。回要跟她說的話。 */
+export function applyProfileChanges(changes, key = cardKey()) {
+    const b = profileBook();
+    const card = key ? (b.cards[key] ??= []) : null;
+    if (!card || !Array.isArray(changes)) return [];
+    const find = (n) => b.global.find(p => p.name === n) || card.find(p => p.name === n);
+    const notes = [];
+    for (const c of changes) {
+        const name = String(c?.name || '').trim();
+        if (!name) continue;
+        const have = find(name);
+        if (c.field === 'new') {
+            const f = c.fields || {};
+            // 柏寶繪的規矩：頭髮、眼睛沒寫的建檔不算
+            if (have || !String(f.hair || '').trim() || !String(f.eyes || '').trim()) continue;
+            const fields = {};
+            for (const [k] of PROFILE_FIELDS) if (String(f[k] ?? '').trim()) fields[k] = String(f[k]).trim();
+            card.push({ name, fields, nl: String(c.nl || '').trim(), by: 'ai', at: Date.now() });
+            notes.push(`📇 新建檔：${name}`);
+            continue;
+        }
+        const field = PROFILE_FIELDS.find(([k]) => k === c.field);
+        const v = String(c.value ?? '').trim();
+        if (!field || !have || have.locked || !v) continue;
+        have.fields ??= {};
+        if (have.fields[field[0]] === v) continue;
+        have.fields[field[0]] = v;
+        notes.push(`✏️ ${name} 的${field[1]}：${v}`);
+    }
+    if (notes.length) saveStore();
+    return notes;
+}
+
+/** 回覆裡的 JSON（拿掉 <imgthk> 思考、```json 外殼；找有 images 的那個物件）。 */
+export function parseBbhJson(text) {
+    const s = String(text || '').replace(THINK, '').replace(/```(?:json)?/gi, '');
+    const k = s.search(/"images"\s*:/);
+    if (k < 0) return null;
+    for (let a = s.lastIndexOf('{', k); a >= 0; a = s.lastIndexOf('{', a - 1)) {
+        const end = braceEnd(s, a);
+        if (end < 0) continue;
+        try {
+            const j = JSON.parse(s.slice(a, end + 1));
+            if (Array.isArray(j?.images)) return j;
+        } catch { /* 換外面一層試 */ }
+    }
+    return null;
+}
+
+function braceEnd(s, a) {
+    let depth = 0;
+    let str = false;
+    for (let i = a; i < s.length; i++) {
+        const ch = s[i];
+        if (str) {
+            if (ch === '\\') i++;
+            else if (ch === '"') str = false;
+            continue;
+        }
+        if (ch === '"') str = true;
+        else if (ch === '{') depth++;
+        else if (ch === '}' && --depth === 0) return i;
+    }
+    return -1;
+}
+
+// 柏寶繪叫模型別只寫 nsfw，要寫看得到的部位——所以分級照這些字判斷（不然負面會被補上 nsfw）
+const NSFW_WORDS = /\b(nsfw|nude|naked|nipples?|areolae?|penis|pussy|vagina|anus|testicles|sex|cum|fellatio|cunnilingus|paizuri|handjob|erection|masturbation|vaginal|anal)\b/i;
+
+/** 一張 JSON 的圖 → 包子的小卡：Base＋每個人物寫成 Scene Composition／Character N Prompt（🏷️ 裡改得到，畫的時候照舊拆）。 */
+function bbhPic(img) {
+    const part = (tag, nl) => join(cleanTags(String(tag || '').replace(/;/g, ',')), String(nl || '').replace(/\s*[;\n]+\s*/g, ', ').trim());
+    const chars = (Array.isArray(img?.characters) ? img.characters : []).filter(c => c && (c.tag || c.nl));
+    const base = part(img?.tag, img?.nl);
+    let tags = base;
+    if (chars.length) {
+        const n = chars.length;
+        tags = [`Scene Composition: ${base};`, ...chars.map((c, i) => {
+            const col = 'ABCDE'[Math.min(4, Math.floor(((i + 1) / (n + 1)) * 5))];
+            return `Character ${i + 1} Prompt: ${part(c.tag, c.nl)}${n > 1 ? ` |centers:${col}3` : ''};`;
+        })].join('\n');
+    }
+    const size = ['portrait', 'landscape'].includes(img?.size) ? img.size : '';
+    return { scene: String(img?.nl || '').trim(), tags, nsfw: NSFW_WORDS.test(tags), size,
+        who: chars.map(c => String(c.name || '').trim()).filter(Boolean),
+        after: Number(String(img?.position || '').match(/\d+/)?.[0]) || 0 };
+}
+
 export function parsePics(text) {
     const raw = String(text || '').replace(THINK, '');
     const out = [];
@@ -1266,14 +1455,18 @@ export async function writeTags(mesText, opt = {}) {
     if (!profile) throw new Error('還沒有寫 tag 的 API～到「設定 → ✨ 排版模型」加一組，再到「🎨 生圖」選它');
     const paras = paragraphs(mesText);
     const prompt = currentPrompt();
+    const bbh = isBbh(prompt.entries.filter(e => e.enabled).map(e => e.content).join('\n'));
+    if (bbh) importProfiles(prompt.entries.filter(e => e.enabled).map(e => e.content).join('\n'));
     const vars = {
-        正文: numbered(paras).slice(0, 9000),
+        // 柏寶繪的段號寫在段尾（P1、P2…），模型回 position:"P2"
+        正文: (bbh ? paras.map((l, i) => `${l} [P${i + 1}]`).join('\n') : numbered(paras)).slice(0, 9000),
         角色設定: characterText(),
         用戶人設: personaText(),
         固定外貌: looksText(),
         張數: countText(),
         上下文: contextText(opt.mesId),
         用戶需求: String(opt.demand || '').trim(),
+        外貌庫: bbh ? profilesText() : '',
     };
     // 觸發詞、啟用的角色、世界書都看「正文＋上下文＋她的需求」
     const trigger = [paras.join('\n'), vars.上下文, vars.用戶需求].filter(Boolean).join('\n');
@@ -1286,7 +1479,8 @@ export async function writeTags(mesText, opt = {}) {
     if (usesVar(all, '通用角色啟用列表')) vars.通用角色啟用列表 = c8CommonList();
     if (usesVar(all, '通用服裝啟用列表')) vars.通用服裝啟用列表 = c8OutfitList();
     const named = entries
-        .map(e => ({ name: e.name || '', role: ['system', 'user', 'assistant'].includes(e.role) ? e.role : 'system', content: fill(e.content, vars).trim() }))
+        .map(e => ({ name: e.name || '', role: ['system', 'user', 'assistant'].includes(e.role) ? e.role : 'system',
+            content: fill(bbh ? injectProfiles(e.content, vars.外貌庫) : e.content, vars).trim() }))
         .filter(m => m.content);
     // 沒有 user 的條目、而且整份都沒用到 {{正文}} 才補一段正文（一帆 #162：她的預設正文已經在條目裡，補了等於送兩次）
     if (!named.some(m => m.role === 'user') && !usesVar(all, '正文')) named.push({ name: '（正文）', role: 'user', content: vars.正文 });
@@ -1302,9 +1496,19 @@ export async function writeTags(mesText, opt = {}) {
         addLog({ ...log, error: e.message }).catch(() => {});
         throw e;
     }
-    const pics = parsePics(reply);
-    addLog({ ...log, reply, count: pics.length, ...(pics.length ? {} : { error: '模型沒照格式回 tag' }) }).catch(() => {});
-    if (!pics.length) throw new Error('模型沒照格式回 tag：' + reply.slice(0, 80));
+    let pics;
+    let notes = [];
+    if (bbh) {
+        const j = parseBbhJson(reply);
+        pics = (j?.images || []).map(bbhPic).filter(p => p.tags);
+        if (j) notes = applyProfileChanges(j.changes);
+    } else {
+        pics = parsePics(reply);
+    }
+    const bad = bbh ? '模型沒照格式回 JSON' : '模型沒照格式回 tag';
+    addLog({ ...log, reply, count: pics.length, notes, ...(pics.length ? {} : { error: bad }) }).catch(() => {});
+    if (!pics.length) throw new Error(bad + '：' + reply.replace(THINK, '').trim().slice(0, 80));
+    pics.notes = notes;
     for (const pic of pics) {
         if (!pic.after && pic.quote) pic.after = paraOfQuote(paras, pic.quote);
         if (pic.after >= 1 && pic.after <= paras.length) pic.anchor = anchorOf(paras[pic.after - 1]);
@@ -1879,7 +2083,8 @@ export async function makeTags(mesId, { thenDraw = false, demand = '' } = {}) {
     try {
         const pics = await writeTags(mes.mes, { mesId, demand });
         const items = pics.map(p => ({ id: Math.random().toString(36).slice(2, 10), scene: p.scene, tags: p.tags, nsfw: !!p.nsfw,
-            after: p.after || 0, anchor: p.anchor || '' }));
+            after: p.after || 0, anchor: p.anchor || '', ...(p.size ? { size: p.size } : {}) }));
+        if (pics.notes?.length) toast(pics.notes.join('\n') + '\n（生圖設定 → 📇 角色外貌檔案 可以改）', 'success');
         // 已經畫好的圖保留（重寫 tag 不會把圖丟掉）
         const kept = itemsOf(mes).filter(it => it.img);
         setItems(mes, [...kept, ...items]);
@@ -1911,7 +2116,7 @@ export async function drawItem(mesId, itemId, opt = {}) {
     const nsfw = !!item.nsfw;
     const prep = prepTags(item.tags, cardKey(), nsfw);
     const from = opt.seedFrom;
-    const extra = { nsfw, chars: prep.chars, extraUC: prep.uc };
+    const extra = { nsfw, chars: prep.chars, extraUC: prep.uc, size: item.size || '' };
     const { body, meta } = buildRequest(prep.base, from ? { params: from.params, artist: from.artist, seed: from.seed, ...extra } : extra);
     meta.rawTags = item.tags;
     // 重畫（一帆 #162 選 B）：不用確認，直接顯示「重畫中」；畫好了小包子冒泡說一聲

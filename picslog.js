@@ -96,6 +96,7 @@ export function openLog(l) {
         <div class="bzp-hint" data-raw>${esc(logLine(l))}</div>
         <div class="bzp-meta-row"><span>API</span><b data-raw>${esc(l.api || '')}</b></div>
         ${l.demand ? `<div class="bzp-meta-row"><span>這次的需求</span><b data-raw>${esc(l.demand)}</b></div>` : ''}
+        ${l.notes?.length ? `<div class="bzp-meta-row"><span>角色外貌檔案</span><b data-raw>${esc(l.notes.join('、'))}</b></div>` : ''}
         <div class="bzp-label">模型回的（${len(l.reply)} 字）</div>
         ${l.error ? `<div class="baozi-error" data-raw>${esc(l.error)}</div>` : ''}
         <pre class="bzp-log-pre bzp-log-reply" data-raw>${esc(l.reply || '（沒有回覆）')}</pre>

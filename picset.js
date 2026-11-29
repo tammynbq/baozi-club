@@ -9,6 +9,7 @@ import {
     esc, stx, store, saveStore, prefs, loadConns, saveConns, activeConn, setActiveConn, testConn,
     currentParams, usingLine, openArtistPicker, allPrompts, currentPrompt, BUILTIN_PROMPT,
     cardKey, seedLooks, renderAll, writeParams, paramGroups, chatu8Characters, linkedLooks, countText, cleanOldImages,
+    profileBook, PROFILE_FIELDS,
 } from './pics.js';
 import { listLogs, logLine, openLog } from './picslog.js';
 
@@ -44,6 +45,9 @@ export function renderPicsScreen(container, ui) {
                 <div class="baozi-setup-section-title">🧍 固定外貌</div>
                 <div id="bzp-set-looks"></div>
                 <hr class="bzp-hr">
+                <div class="baozi-setup-section-title">📇 角色外貌檔案</div>
+                <div id="bzp-set-profiles"></div>
+                <hr class="bzp-hr">
                 <div class="baozi-setup-section-title">📜 寫 tag 的紀錄</div>
                 <div id="bzp-set-logs"></div>
                 <hr class="bzp-hr">
@@ -66,6 +70,7 @@ export function renderPicsScreen(container, ui) {
     renderTagPrefs(container.querySelector('#bzp-set-tag'));
     renderPrompts(container.querySelector('#bzp-set-prompt'));
     renderLooks(container.querySelector('#bzp-set-looks'));
+    renderProfiles(container.querySelector('#bzp-set-profiles'));
     renderLogs(container.querySelector('#bzp-set-logs'));
     renderClean(container.querySelector('#bzp-set-clean'));
     localizeLive(container);
@@ -622,6 +627,110 @@ function renderLooks(box) {
             renderLooks(box);
         }
         if (a === 'pickc8') pickChatu8Character(arrOf(btn.dataset.scope), () => renderLooks(box));
+    };
+    localizeLive(box);
+}
+
+// ---------- 📇 角色外貌檔案（2.28.0，柏寶繪那種預設用） ----------
+
+const openProfiles = new Set();
+const UI_LABEL = { sex: '性別', hair: '頭髮', eyes: '眼睛', skin: '膚色', body: '體型', extra: '特徵', outfit: '固定服裝', fandom: '同人身份' };     // 打開著的（重畫畫面時保持）
+
+function renderProfiles(box) {
+    const b = profileBook();
+    const key = cardKey();
+    const ctx = stx();
+    const card = key ? (b.cards[key] ??= []) : null;
+    const one = (p, scope, i) => {
+        const f = p.fields || {};
+        const id = `${scope}:${p.name}`;
+        const brief = [f.hair, f.eyes].filter(Boolean).join('・');
+        return `
+        <details class="bzp-prof" data-scope="${scope}" data-i="${i}" ${openProfiles.has(id) ? 'open' : ''}>
+            <summary>${p.locked ? '🔒' : '📇'} <b data-raw>${esc(p.name || '（沒名字）')}</b> <span class="bzp-hint" data-raw>${esc(brief)}</span>${p.by === 'ai' ? ' <span class="bzp-hint">・模型建的</span>' : ''}</summary>
+            <div class="bzp-prof-grid">
+                <label>名字</label><input type="text" class="baozi-search" data-f="name" value="${esc(p.name)}" data-raw>
+                ${PROFILE_FIELDS.map(([k]) => `<label>${UI_LABEL[k]}</label><input type="text" class="baozi-search" data-k="${k}" value="${esc(f[k] || '')}" data-raw>`).join('')}
+            </div>
+            <div class="bzp-label">英文描述（nl）</div>
+            <textarea data-f="nl" rows="2" data-raw>${esc(p.nl || '')}</textarea>
+            <div class="bzp-actions">
+                <button data-a="lock">${p.locked ? '🔓 解鎖（變回這張卡的）' : '🔒 鎖定（每張卡都用，模型改不動）'}</button>
+                <button data-a="rm">🗑️</button>
+            </div>
+        </details>`;
+    };
+    box.innerHTML = `
+        <div class="baozi-setup-hint">「柏寶繪」那種預設用的：模型會自己幫新出場的角色建檔、報告染髮剪髮這種永久變化，寫 tag 時照抄這裡的外貌。全部都能自己改。
+        🔒 鎖定的每張卡都用、模型改不動（例如你自己）；沒鎖的照角色卡分開記。只寫不會變的（髮色髮型、瞳色、體型、標誌特徵），衣服動作讓模型照正文寫。</div>
+        <div class="bzp-label">🔒 鎖定的（每張卡都用）</div>
+        ${b.global.map((p, i) => one(p, 'global', i)).join('') || '<div class="baozi-setup-hint">還沒有</div>'}
+        ${card ? `<div class="bzp-label">這張卡（<span data-raw>${esc(ctx?.name2 || key)}</span>）</div>
+            ${card.map((p, i) => one(p, 'card', i)).join('') || '<div class="baozi-setup-hint">還沒有（用柏寶繪寫一次 tag，模型就會幫在場的角色建檔）</div>'}`
+        : '<div class="baozi-setup-hint">開一個聊天，就看得到這張卡的檔案</div>'}
+        <div class="bzp-actions">
+            ${card ? '<button data-a="add" data-scope="card">＋ 這張卡加一個</button>' : ''}
+            <button data-a="add" data-scope="global">＋ 加一個鎖定的</button>
+        </div>`;
+    const arrOf = (scope) => (scope === 'card' ? card : b.global);
+    const itemOf = (el) => {
+        const row = el.closest('.bzp-prof');
+        return row ? { row, list: arrOf(row.dataset.scope), i: Number(row.dataset.i) } : null;
+    };
+    box.oninput = (ev) => {
+        const it = itemOf(ev.target);
+        if (!it) return;
+        const p = it.list[it.i];
+        if (ev.target.dataset.k) {
+            p.fields ??= {};
+            const v = ev.target.value.trim();
+            if (v) p.fields[ev.target.dataset.k] = v; else delete p.fields[ev.target.dataset.k];
+        } else if (ev.target.dataset.f) {
+            p[ev.target.dataset.f] = ev.target.dataset.f === 'name' ? ev.target.value.trim() : ev.target.value;
+        }
+        delete p.by;
+        saveStore();
+    };
+    if (!box.dataset.toggleOn) box.addEventListener('toggle', (ev) => {
+        const row = ev.target.closest?.('.bzp-prof');
+        if (!row) return;
+        const bk = profileBook();
+        const p = (row.dataset.scope === 'card' ? bk.cards[cardKey()] : bk.global)?.[Number(row.dataset.i)];
+        const id = `${row.dataset.scope}:${p?.name}`;
+        if (row.open) openProfiles.add(id); else openProfiles.delete(id);
+    }, true);
+    box.dataset.toggleOn = '1';
+    box.onclick = (ev) => {
+        const btn = ev.target.closest('[data-a]');
+        if (!btn) return;
+        const a = btn.dataset.a;
+        if (a === 'add') {
+            const scope = btn.dataset.scope;
+            const p = { name: '', locked: scope === 'global', fields: {}, nl: '' };
+            arrOf(scope).push(p);
+            openProfiles.add(`${scope}:`);
+            saveStore();
+            renderProfiles(box);
+            return;
+        }
+        const it = itemOf(btn);
+        if (!it) return;
+        const p = it.list[it.i];
+        if (a === 'rm') {
+            if (!confirm(t(`刪掉「${p.name || '這個'}」的檔案？`))) return;
+            it.list.splice(it.i, 1);
+        }
+        if (a === 'lock') {
+            if (!p.locked && !String(p.name || '').trim()) { globalThis.toastr?.warning?.(t('先填名字')); return; }
+            it.list.splice(it.i, 1);
+            p.locked = !p.locked;
+            if (p.locked) b.global.push(p);
+            else if (card) card.push(p);
+            else { p.locked = true; b.global.push(p); }
+            openProfiles.add(`${p.locked ? 'global' : 'card'}:${p.name}`);
+        }
+        saveStore();
+        renderProfiles(box);
     };
     localizeLive(box);
 }

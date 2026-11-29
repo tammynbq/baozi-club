@@ -904,7 +904,9 @@ export function expandCalls(tags, key = cardKey(), nsfw = false) {
 // 智繪姬的寫法：Scene Composition: …; Character 1 Prompt: … |centers:C3; Character 1 UC: …;
 // 座標 A～E（左到右）、1～5（上到下）換成 0.1～0.9。
 
-const END = '(?:;|(?=Character\\s+\\d+\\s+(?:Prompt|UC)\\s*:)|$)';
+// 一段到「;」、或下一個 Character N Prompt／UC／nl、或 Scene nl 為止（一帆 11/29：nl 那幾行常常沒寫分號）
+const END = '(?:;|(?=(?:Character\\s+\\d+\\s+(?:Prompt|UC|nl)|Scene\\s*nl)\\s*[:：])|$)';
+const NL_LINE = '\\s*[:：]\\s*([^\\n;]*)';
 const tidy = (s) => String(s || '').replace(/\s*\n\s*/g, ', ').replace(/^[\s,;]+|[\s,;]+$/g, '').replace(/\s*,\s*(,\s*)+/g, ', ').trim();
 
 function toCenter(s) {
@@ -925,7 +927,11 @@ export function splitScene(tags) {
     const first = s.search(/Character\s+\d+\s+Prompt\s*:/i);
     if (first < 0) return null;
     // 沒寫 Scene Composition 的話，第一個 Character 前面的就是共用的
-    const base = s.match(new RegExp('Scene\\s*Composition\\s*:([\\s\\S]*?)' + END, 'i'))?.[1] ?? s.slice(0, first);
+    let base = s.match(new RegExp('Scene\\s*Composition\\s*:([\\s\\S]*?)' + END, 'i'))?.[1]
+        ?? s.slice(0, first).replace(new RegExp('Scene\\s*nl' + NL_LINE, 'gi'), '');
+    // 英文描述（一帆 11/29：Scene nl／Character N nl）接在 tag 後面，tag＋自然語言一起送 NAI 4.5
+    const sceneNl = [...s.matchAll(new RegExp('Scene\\s*nl' + NL_LINE, 'gi'))].map(m => m[1].trim()).filter(Boolean).join(' ');
+    if (sceneNl) base = `${base}, ${sceneNl}`;
     const chars = new Map();
     for (const m of s.matchAll(new RegExp('Character\\s+(\\d+)\\s+Prompt\\s*:([\\s\\S]*?)(?:\\|\\s*centers?\\s*:\\s*([^;|]*?))?\\s*' + END, 'gi'))) {
         const prompt = tidy(m[2]);
@@ -934,6 +940,10 @@ export function splitScene(tags) {
     for (const m of s.matchAll(new RegExp('Character\\s+(\\d+)\\s+UC\\s*:([\\s\\S]*?)' + END, 'gi'))) {
         const c = chars.get(Number(m[1]));
         if (c) c.uc = tidy(m[2]);
+    }
+    for (const m of s.matchAll(new RegExp('Character\\s+(\\d+)\\s+nl' + NL_LINE, 'gi'))) {
+        const c = chars.get(Number(m[1]));
+        if (c && m[1] && m[2].trim()) c.prompt = tidy(`${c.prompt}, ${m[2].trim()}`);
     }
     if (!chars.size) return null;
     return { base: tidy(base), chars: [...chars.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => c) };

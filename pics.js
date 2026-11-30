@@ -364,6 +364,9 @@ const UC = {
 const UCP_INT = { heavy: 1, furryfocus: 2, light: 3, humanfocus: 4 };
 
 export const hasNsfw = (tags) => /(^|[,{\[(\s])nsfw([,}\])\s:]|$)/i.test(String(tags || ''));
+// 🔞 照 tag 判斷（米米 11/30：有露骨的 tag 就照實畫，沒有就清水，不另外做開關）：寫了 nsfw、或寫了看得到的部位／性行為
+const EXPLICIT = /\b(nsfw|nude|naked|topless|bottomless|nipples?|areolae?|penis|pussy|vagina|clitoris|anus|testicles|pubic hair|sex|after sex|cum|ejaculation|fellatio|cunnilingus|paizuri|handjob|footjob|erection|masturbation|vaginal|anal|penetration|uncensored)\b/i;
+export const isExplicit = (tags) => EXPLICIT.test(String(tags || ''));
 
 const join = (...parts) => parts.map(p => String(p || '').trim().replace(/^,+|,+$/g, '').trim()).filter(Boolean).join(', ');
 
@@ -1378,7 +1381,7 @@ function braceEnd(s, a) {
 }
 
 // 柏寶繪叫模型別只寫 nsfw，要寫看得到的部位——所以分級照這些字判斷（不然負面會被補上 nsfw）
-const NSFW_WORDS = /\b(nsfw|nude|naked|nipples?|areolae?|penis|pussy|vagina|anus|testicles|sex|cum|fellatio|cunnilingus|paizuri|handjob|erection|masturbation|vaginal|anal)\b/i;
+const NSFW_WORDS = EXPLICIT;
 
 /** 一張 JSON 的圖 → 包子的小卡：Base＋每個人物寫成 Scene Composition／Character N Prompt（🏷️ 裡改得到，畫的時候照舊拆）。 */
 function bbhPic(img) {
@@ -1408,7 +1411,7 @@ export function parsePics(text) {
         const rating = (m[1].match(/<rating>([\s\S]*?)<\/rating>/i)?.[1] || '').trim().toLowerCase();
         const clean = cleanTags(tags);
         out.push({ scene: (m[1].match(/<scene>([\s\S]*?)<\/scene>/i)?.[1] || '').trim(), tags: clean,
-            nsfw: rating ? rating.includes('nsfw') : hasNsfw(clean),
+            nsfw: isExplicit(clean) || rating.includes('nsfw'),
             after: Number(m[1].match(/<after>\D*(\d+)/i)?.[1]) || 0 });
     }
     if (!out.length) {
@@ -1417,13 +1420,13 @@ export function parsePics(text) {
             const tags = m[1].match(/image###([\s\S]*?)###/)?.[1];
             if (!tags?.trim()) continue;
             const quote = (m[1].match(/^\s*regex\s*[:：]\s*(.+)$/im)?.[1] || '').trim();
-            out.push({ scene: '', tags: cleanTags(tags), nsfw: hasNsfw(tags), quote });
+            out.push({ scene: '', tags: cleanTags(tags), nsfw: isExplicit(tags), quote });
         }
     }
     if (!out.length) {
         // 也認智繪姬／喵喵那種 image###tag### 的格式（匯入別人的提示詞時）
         for (const m of raw.matchAll(/image###([\s\S]*?)###/g)) {
-            if (m[1].trim()) out.push({ scene: '', tags: cleanTags(m[1]), nsfw: hasNsfw(m[1]) });
+            if (m[1].trim()) out.push({ scene: '', tags: cleanTags(m[1]), nsfw: isExplicit(m[1]) });
         }
     }
     return out;
@@ -2123,7 +2126,8 @@ export async function drawItem(mesId, itemId, opt = {}) {
     let { mes, item } = findItem(mesId, itemId);
     if (!item || (status.has(itemId) && !status.get(itemId).startsWith('❌'))) return;
     const ctx = stx();
-    const nsfw = !!item.nsfw;
+    // 畫的時候照「現在的 tag」判斷（她在 🏷️ 改過也算數）：有露骨的 tag 照實畫，沒有就清水（負面加 nsfw）
+    const nsfw = isExplicit(item.tags);
     const prep = prepTags(item.tags, cardKey(), nsfw);
     const from = opt.seedFrom;
     const extra = { nsfw, chars: prep.chars, extraUC: prep.uc, size: item.size || '' };

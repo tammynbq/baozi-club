@@ -1873,6 +1873,13 @@ function findLine(lines, it, paraCount) {
     return null;
 }
 
+/** 插進去之後看不看得到：在摺起來的 <details> 裡、或被藏起來（display:none、visibility:hidden）都算看不到。 */
+function hiddenSpot(el) {
+    if (el.closest('details:not([open])') && !el.closest('summary')) return true;
+    if (typeof el.checkVisibility === 'function') return !el.checkVisibility({ visibilityProperty: true });
+    return !el.getClientRects().length;
+}
+
 function insertAt(target, el) {
     const { node, where } = target;
     if (where === 'end') node.appendChild(el);
@@ -1904,9 +1911,12 @@ export function renderMes(mesId) {
         box.innerHTML = itemHtml(it, i);
         const prev = lastAt.get(line);
         if (prev) prev.after(box); else insertAt(line.target, box);
+        // 插進看不見的地方（摺起來的狀態欄、被正則藏起來的區塊）就改放到底下（一帆 11/30：7、8 張的只看得到 6 張）
+        if (hiddenSpot(box)) { box.remove(); loose.push({ it, i }); return; }
         lastAt.set(line, box);
         localizeLive(box);
     });
+    loose.sort((a, b) => a.i - b.i);
     const html = zoneHtml(mesId, mes, mesId === lastHusbandId(ctx.chat), loose);
     if (!html) { zone?.remove(); return; }
     if (!zone) {

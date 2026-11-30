@@ -2504,6 +2504,10 @@ body.baozi-powersave .bzp-painter { animation: none; background-position: 100% 0
 .bzp-log-reply { height: 45vh; max-height: none; resize: vertical; }
 /* 整個視窗往下滑；裡面的東西不要被擠扁 */
 .bzp-log-card > * { flex: none; }
+/* 2.30.1（一帆 11/30：iPhone 上滑不動）：只留整個視窗一層捲動，裡面的框不再自己捲（框中框在 iOS 常常卡住） */
+.bzp-modal { overscroll-behavior: contain; touch-action: pan-y; }
+.bzp-modal-card { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
+.bzp-log-card .bzp-log-pre, .bzp-log-card .bzp-log-reply { height: auto; max-height: none; overflow: visible; resize: none; }
 .bzp-log-sent summary { cursor: pointer; }
 .bzp-pill-st { opacity: .7; }
 .bzp-rule { border: 1px solid var(--SmartThemeBorderColor, #ccc); border-radius: 10px; padding: 6px 10px; margin: 6px 0; display: flex; flex-direction: column; gap: 4px; }

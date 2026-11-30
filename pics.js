@@ -1669,6 +1669,15 @@ function isHusbandMes(mes) {
     return mes && !mes.is_user && !mes.is_system && mes.mes !== undefined;
 }
 
+/**
+ * 酒館「隱藏樓層」其實是把那樓標成系統訊息（is_system）。老公的話被藏起來的那幾樓，生圖區照樣顯示
+ * （一帆 11/30：隱藏後圖和按鈕全不見了）；真正的系統訊息（旁白、/sys 那種）有 extra.type，不算。
+ * 寫 tag 的 {{上下文}} 還是用 isHusbandMes——藏起來就是不想讓模型看到。
+ */
+function showsPics(mes) {
+    return isHusbandMes(mes) || !!(mes && !mes.is_user && mes.is_system && mes.mes !== undefined && !mes.extra?.type);
+}
+
 function lastHusbandId(chat) {
     for (let i = chat.length - 1; i >= 0; i--) if (isHusbandMes(chat[i])) return i;
     return -1;
@@ -1812,7 +1821,7 @@ export function renderMes(mesId) {
     if (!el) return;
     el.querySelectorAll('.bzp-inline').forEach(x => x.remove());
     let zone = el.querySelector('.bzp-zone');
-    if (!isHusbandMes(mes)) { zone?.remove(); return; }
+    if (!showsPics(mes)) { zone?.remove(); return; }
     const items = itemsOf(mes);
     // 先放進段落：同一段有好幾張就照順序排
     const textEl = el.querySelector('.mes_text');
@@ -1881,7 +1890,7 @@ export async function cleanOldImages(days = prefs().cleanDays) {
     const d = Number(days);
     if (!(d > 0)) return { removed: 0, kept: 0, failed: 0 };
     const cutoff = Date.now() - d * 86_400_000;
-    for (const mes of stx()?.chat || []) if (isHusbandMes(mes)) rememberAlbum(itemsOf(mes));
+    for (const mes of stx()?.chat || []) if (showsPics(mes)) rememberAlbum(itemsOf(mes));
     const keep = keepSet();
     let removed = 0, kept = 0, failed = 0;
     const folders = await stPost('/api/images/folders', {});
@@ -1902,7 +1911,7 @@ export async function cleanOldImages(days = prefs().cleanDays) {
     // 這個聊天裡被刪掉的那幾張：變回「🎨 畫」
     const chat = stx()?.chat || [];
     chat.forEach((mes, i) => {
-        if (!isHusbandMes(mes)) return;
+        if (!showsPics(mes)) return;
         const items = itemsOf(mes);
         let changed = false;
         for (const it of items) {
@@ -2003,7 +2012,7 @@ export async function recoverLost() {
     if (!chat || recovering) return 0;
     const lost = [];
     chat.forEach((mes, i) => {
-        if (!isHusbandMes(mes)) return;
+        if (!showsPics(mes)) return;
         itemsOf(mes).forEach(it => { if (it.cleared && !it.img && it.meta?.at) lost.push({ i, it }); });
     });
     if (!lost.length) return 0;
@@ -2011,7 +2020,7 @@ export async function recoverLost() {
     let found = 0;
     try {
         const used = new Set();
-        chat.forEach(mes => { if (isHusbandMes(mes)) itemsOf(mes).flatMap(versOf).forEach(it => { if (it.img) used.add(normPath(it.img)); }); });
+        chat.forEach(mes => { if (showsPics(mes)) itemsOf(mes).flatMap(versOf).forEach(it => { if (it.img) used.add(normPath(it.img)); }); });
         // 先找這張卡的資料夾，沒有再全部找
         const folders = [ctx.name2, ...((await stPost('/api/images/folders', {}).catch(() => [])) || []).map(f => (typeof f === 'string' ? f : f?.name))]
             .filter((f, k, a) => f && a.indexOf(f) === k);
@@ -2089,7 +2098,7 @@ export function askTags(mesId) {
 export async function makeTags(mesId, { thenDraw = false, demand = '' } = {}) {
     const ctx = stx();
     const mes = ctx?.chat?.[mesId];
-    if (!isHusbandMes(mes) || busy.has(mesId)) return;
+    if (!showsPics(mes) || busy.has(mesId)) return;
     asking.delete(mesId);
     busy.set(mesId, '副 API 在讀正文寫 tag…');
     renderMes(mesId);

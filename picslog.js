@@ -100,6 +100,7 @@ export function openLog(l) {
         <div class="bzp-label">模型回的（${len(l.reply)} 字）</div>
         ${l.error ? `<div class="baozi-error" data-raw>${esc(l.error)}</div>` : ''}
         <pre class="bzp-log-pre bzp-log-reply" data-raw>${esc(l.reply || '（沒有回覆）')}</pre>
+        ${l.replyAfter ? `<details class="bzp-log-sent"><summary class="bzp-label">🔁 套用正則之後（包子實際讀的）▸</summary><pre class="bzp-log-pre" data-raw>${esc(l.replyAfter)}</pre></details>` : ''}
         <details class="bzp-log-sent">
             <summary class="bzp-label">送給模型的（${(l.sent || []).length} 段，共 ${total.toLocaleString()} 字）▸ 點開看</summary>
             <div class="bzp-log-parts">${parts || '<div class="bzp-hint">（沒有）</div>'}</div>

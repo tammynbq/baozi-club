@@ -1020,9 +1020,9 @@ function stripForTags(text) {
 
 // ---------- 🔁 正則（2.30.0，一帆 11/30） ----------
 // store().rules = [{ id, name, regex, find, flags, replace, where, on }]
-// where：send＝送去寫 tag 之前（只能刪，不能換字——換字藏詞躲審核這種不做）、reply＝模型回來之後、nai＝送 NovelAI 之前
+// where：send＝送去寫 tag 之前、reply＝模型回來之後、nai＝送 NovelAI 之前（每一步都能換字；= 後面空著＝刪掉）
 
-export const RULE_WHERE = { send: '送去寫 tag 之前（只能刪）', reply: '模型回來之後', nai: '送 NovelAI 之前' };
+export const RULE_WHERE = { send: '送去寫 tag 之前', reply: '模型回來之後', nai: '送 NovelAI 之前' };
 const unesc = (s) => String(s ?? '').replace(/\\([stn\\])/g, (m, c) => (c === 's' ? ' ' : c === 't' ? '\t' : c === 'n' ? '\n' : '\\'));
 const reEsc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -1056,8 +1056,7 @@ export function applyRules(text, where) {
         let re;
         try { re = ruleRegex(r); } catch { continue; }
         try {
-            if (where === 'send') out = out.replace(re, '');
-            else if (r.regex) out = out.replace(re, unesc(r.replace));
+            if (r.regex) out = out.replace(re, unesc(r.replace));
             else out = out.replace(re, () => unesc(r.replace));
         } catch { /* 這條壞了就跳過 */ }
     }

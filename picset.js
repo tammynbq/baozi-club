@@ -668,14 +668,14 @@ function stRegex(src) {
 }
 const reEscape = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** 加一條；send 只能刪，帶替換內容的先關著。回 true＝有被關。 */
+/** 加一條。回 true＝有被關（現在每一步都能換字，不再自動關）。 */
 function pushRule(list, r, where) {
-    const off = where === 'send' && String(r.replace || '') !== '';
+    const off = false;
     list.push({ id: newId(), name: r.name || '', regex: !!r.regex, find: r.find, flags: r.flags || '', replace: r.replace || '', where, on: r.on !== false && !off });
     return off;
 }
 
-/** 智繪姬：AI 返回替換 → 模型回來之後；前後正則、正則條目 → 送去寫 tag 之前（只能刪）。正文替換那張詞表不搬。 */
+/** 智繪姬：AI 返回替換 → 模型回來之後；前後正則、正則條目 → 送去寫 tag 之前。正文替換那張詞表不搬。 */
 function importChatu8Rules(list) {
     const c = chatu8();
     if (!c) throw new Error('沒找到智繪姬的設定');
@@ -706,7 +706,7 @@ function renderRules(box) {
     const where = (w) => Object.entries(RULE_WHERE).map(([k, v]) => `<option value="${k}" ${k === w ? 'selected' : ''}>${v}</option>`).join('');
     box.innerHTML = `
         <div class="baozi-setup-hint">一行一條：<code>字=換成</code> 是普通替換，<code>/規則/旗標=換成</code> 是正則（<code>=</code> 後面空著＝刪掉；<code>\\n</code> 換行、<code>\\s</code> 空格）。照順序套用。
-        「送去寫 tag 之前」只能刪（切掉狀態欄、多餘的東西），不能換字。智繪姬留在正文裡的 tag 包子本來就會自己拿掉，不用另外寫。</div>
+        「送去寫 tag 之前」也能換字（AI 認不出的詞可以先換掉），<code>=</code> 後面空著就是刪掉（切掉狀態欄、多餘的東西）。智繪姬留在正文裡的 tag 包子本來就會自己拿掉，不用另外寫。</div>
         ${list.map((r, i) => {
             let bad = '';
             try { ruleRegex(r); } catch (e) { bad = e.message; }
@@ -719,7 +719,6 @@ function renderRules(box) {
                 </div>
                 <input type="text" class="baozi-search" data-f="line" value="${esc(ruleLine(r))}" data-raw>
                 ${bad ? `<div class="baozi-error" data-raw>❌ ${esc(bad)}</div>` : ''}
-                ${r.where === 'send' && r.replace ? '<div class="bzp-hint">⚠️ 這一步只能刪，「=」後面的內容不會用到</div>' : ''}
             </div>`;
         }).join('') || '<div class="baozi-setup-hint">還沒有規則</div>'}
         <div class="bzp-actions">
@@ -760,7 +759,7 @@ function renderRules(box) {
             try {
                 const { n, off } = importChatu8Rules(list);
                 saveStore(); renderRules(box);
-                msg(n ? `搬了 ${n} 條${off ? `，其中 ${off} 條會換字、放在「送去寫 tag 之前」只能刪，先關著` : ''}（正文替換那張詞表不搬）` : '智繪姬裡沒有可以搬的');
+                msg(n ? `搬了 ${n} 條（正文替換那張詞表不搬）` : '智繪姬裡沒有可以搬的');
             } catch (e) { msg('❌ ' + e.message); }
         }
         if (a === 'st') box.querySelector('[data-f="file"]').click();
@@ -777,7 +776,7 @@ function renderRules(box) {
                 }
             }
             saveStore(); renderRules(box);
-            msg(n ? `導入了 ${n} 條${off ? `，其中 ${off} 條會換字、「送去寫 tag 之前」只能刪，先關著` : ''}` : '檔案裡沒有正則');
+            msg(n ? `導入了 ${n} 條` : '檔案裡沒有正則');
         } catch (e) {
             msg('❌ 讀不了這個檔：' + e.message);
         }

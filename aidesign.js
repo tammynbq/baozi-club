@@ -60,7 +60,11 @@ export async function callModel(profile, messages, { maxTokens = 600, temperatur
     }
     let data = null;
     try { data = await res.json(); } catch { /* 不是 JSON */ }
-    if (!res.ok) throw new Error(data?.error?.message || `API 回了 ${res.status}`);
+    if (!res.ok) {
+        const err = new Error(data?.error?.message || `API 回了 ${res.status}`);
+        err.status = res.status;          // 包子生圖碰到 429／503 會自己重試（2.30.0）
+        throw err;
+    }
     const text = data?.choices?.[0]?.message?.content;
     if (!text) throw new Error('模型回了空的內容');
     return text;

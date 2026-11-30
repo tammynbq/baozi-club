@@ -9,7 +9,7 @@ import {
     esc, stx, store, saveStore, prefs, loadConns, saveConns, activeConn, setActiveConn, testConn,
     currentParams, usingLine, openArtistPicker, allPrompts, currentPrompt, BUILTIN_PROMPT,
     cardKey, seedLooks, renderAll, writeParams, paramGroups, chatu8Characters, linkedLooks, countText, cleanOldImages,
-    profileBook, PROFILE_FIELDS,
+    profileBook, PROFILE_FIELDS, RULE_WHERE, parseRuleLine, ruleLine, ruleRegex, chatu8,
 } from './pics.js';
 import { listLogs, logLine, openLog } from './picslog.js';
 import { saveAsJpg, setSaveAsJpg } from './savefile.js';
@@ -46,6 +46,9 @@ export function renderPicsScreen(container, ui) {
                 <div class="baozi-setup-section-title">🧍 固定外貌</div>
                 <div id="bzp-set-looks"></div>
                 <hr class="bzp-hr">
+                <div class="baozi-setup-section-title">🔁 正則</div>
+                <div id="bzp-set-rules"></div>
+                <hr class="bzp-hr">
                 <div class="baozi-setup-section-title">📇 角色外貌檔案</div>
                 <div id="bzp-set-profiles"></div>
                 <hr class="bzp-hr">
@@ -74,6 +77,7 @@ export function renderPicsScreen(container, ui) {
     renderTagPrefs(container.querySelector('#bzp-set-tag'));
     renderPrompts(container.querySelector('#bzp-set-prompt'));
     renderLooks(container.querySelector('#bzp-set-looks'));
+    renderRules(container.querySelector('#bzp-set-rules'));
     renderProfiles(container.querySelector('#bzp-set-profiles'));
     renderLogs(container.querySelector('#bzp-set-logs'));
     renderSave(container.querySelector('#bzp-set-save'));
@@ -650,6 +654,135 @@ function renderLooks(box) {
         }
         if (a === 'pickc8') pickChatu8Character(arrOf(btn.dataset.scope), () => renderLooks(box));
     };
+    localizeLive(box);
+}
+
+// ---------- 🔁 正則（2.30.0） ----------
+
+let ruleImportWhere = 'send';
+
+/** 酒館正則腳本的 findRegex 是「/規則/旗標」 */
+function stRegex(src) {
+    const m = String(src || '').match(/^\/([\s\S]+)\/([dgimsuy]*)$/);
+    return m ? { find: m[1], flags: m[2] } : { find: reEscape(src), flags: 'g' };
+}
+const reEscape = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** 加一條；send 只能刪，帶替換內容的先關著。回 true＝有被關。 */
+function pushRule(list, r, where) {
+    const off = where === 'send' && String(r.replace || '') !== '';
+    list.push({ id: newId(), name: r.name || '', regex: !!r.regex, find: r.find, flags: r.flags || '', replace: r.replace || '', where, on: r.on !== false && !off });
+    return off;
+}
+
+/** 智繪姬：AI 返回替換 → 模型回來之後；前後正則、正則條目 → 送去寫 tag 之前（只能刪）。正文替換那張詞表不搬。 */
+function importChatu8Rules(list) {
+    const c = chatu8();
+    if (!c) throw new Error('沒找到智繪姬的設定');
+    let n = 0, off = 0;
+    const wr = c.word_replacement_profiles?.[c.current_word_replacement_profile];
+    for (const line of String(wr?.aiReplacement || '').split('\n')) {
+        const r = parseRuleLine(line);
+        if (r && !r.regex) { pushRule(list, { ...r, name: '智繪姬・AI 返回替換' }, 'reply'); n++; }
+    }
+    const rp = c.regex_profiles?.[c.current_regex_profile];
+    const ba = String(rp?.beforeAfterRegex || '').trim();
+    if (ba.includes('|')) {
+        const [a, b] = ba.split('|');
+        if (a && a !== '^') { pushRule(list, { regex: true, find: '^[\\s\\S]*?' + reEscape(a), flags: '', name: '智繪姬・前後正則（前）' }, 'send'); n++; }
+        if (b && b !== '$') { pushRule(list, { regex: true, find: reEscape(b) + '[\\s\\S]*$', flags: '', name: '智繪姬・前後正則（後）' }, 'send'); n++; }
+    }
+    for (const e of rp?.regexEntries || []) {
+        if (!e?.findRegex) continue;
+        off += pushRule(list, { regex: true, ...stRegex(e.findRegex), replace: e.replaceString || '', name: e.scriptName || '智繪姬・正則', on: !e.disabled }, 'send') ? 1 : 0;
+        n++;
+    }
+    return { n, off };
+}
+
+function renderRules(box) {
+    const s = store();
+    const list = s.rules;
+    const where = (w) => Object.entries(RULE_WHERE).map(([k, v]) => `<option value="${k}" ${k === w ? 'selected' : ''}>${v}</option>`).join('');
+    box.innerHTML = `
+        <div class="baozi-setup-hint">一行一條：<code>字=換成</code> 是普通替換，<code>/規則/旗標=換成</code> 是正則（<code>=</code> 後面空著＝刪掉；<code>\\n</code> 換行、<code>\\s</code> 空格）。照順序套用。
+        「送去寫 tag 之前」只能刪（切掉狀態欄、多餘的東西），不能換字。智繪姬留在正文裡的 tag 包子本來就會自己拿掉，不用另外寫。</div>
+        ${list.map((r, i) => {
+            let bad = '';
+            try { ruleRegex(r); } catch (e) { bad = e.message; }
+            return `
+            <div class="bzp-rule ${r.on ? '' : 'off'}" data-i="${i}">
+                <div class="bzp-rule-head">
+                    <label><input type="checkbox" data-f="on" ${r.on ? 'checked' : ''}> <span data-raw>${esc(r.name || `第 ${i + 1} 條`)}</span></label>
+                    <select data-f="where">${where(r.where)}</select>
+                    <button data-a="rm">🗑️</button>
+                </div>
+                <input type="text" class="baozi-search" data-f="line" value="${esc(ruleLine(r))}" data-raw>
+                ${bad ? `<div class="baozi-error" data-raw>❌ ${esc(bad)}</div>` : ''}
+                ${r.where === 'send' && r.replace ? '<div class="bzp-hint">⚠️ 這一步只能刪，「=」後面的內容不會用到</div>' : ''}
+            </div>`;
+        }).join('') || '<div class="baozi-setup-hint">還沒有規則</div>'}
+        <div class="bzp-actions">
+            <button data-a="add">＋ 加一條</button>
+            <button data-a="c8">🎭 從智繪姬搬</button>
+            <button data-a="st">📄 導入酒館正則檔</button>
+            <select data-f="importWhere" title="導入的放在哪一步">${where(ruleImportWhere)}</select>
+            <input type="file" accept=".json,application/json" hidden data-f="file" multiple>
+        </div>
+        <div class="bzp-hint" data-k="msg"></div>`;
+    const msg = (t0) => { box.querySelector('[data-k="msg"]').textContent = t(t0); };
+    box.onchange = (ev) => {
+        const f = ev.target.dataset.f;
+        if (f === 'importWhere') { ruleImportWhere = ev.target.value; return; }
+        const row = ev.target.closest('.bzp-rule');
+        if (!row) return;
+        const r = list[Number(row.dataset.i)];
+        if (f === 'on') r.on = ev.target.checked;
+        if (f === 'where') r.where = ev.target.value;
+        if (f === 'line') {
+            const p = parseRuleLine(ev.target.value);
+            if (!p) { msg('❌ 看不懂這條：要寫成「字=換成」或「/規則/旗標=換成」'); return; }
+            Object.assign(r, p);
+        }
+        saveStore();
+        renderRules(box);
+    };
+    box.onclick = (ev) => {
+        const a = ev.target.closest('[data-a]')?.dataset.a;
+        if (!a) return;
+        if (a === 'add') { list.push({ id: newId(), name: '', regex: false, find: '', flags: '', replace: '', where: 'reply', on: true }); saveStore(); renderRules(box); }
+        if (a === 'rm') {
+            const i = Number(ev.target.closest('.bzp-rule').dataset.i);
+            if (!confirm(t('刪掉這條？'))) return;
+            list.splice(i, 1); saveStore(); renderRules(box);
+        }
+        if (a === 'c8') {
+            try {
+                const { n, off } = importChatu8Rules(list);
+                saveStore(); renderRules(box);
+                msg(n ? `搬了 ${n} 條${off ? `，其中 ${off} 條會換字、放在「送去寫 tag 之前」只能刪，先關著` : ''}（正文替換那張詞表不搬）` : '智繪姬裡沒有可以搬的');
+            } catch (e) { msg('❌ ' + e.message); }
+        }
+        if (a === 'st') box.querySelector('[data-f="file"]').click();
+    };
+    box.querySelector('[data-f="file"]').addEventListener('change', async (ev) => {
+        let n = 0, off = 0;
+        try {
+            for (const f of ev.target.files) {
+                const j = JSON.parse((await f.text()).replace(/^\uFEFF/, ''));
+                for (const e of [j].flat()) {
+                    if (!e?.findRegex) continue;
+                    off += pushRule(list, { regex: true, ...stRegex(e.findRegex), replace: e.replaceString || '', name: e.scriptName || f.name, on: !e.disabled }, ruleImportWhere) ? 1 : 0;
+                    n++;
+                }
+            }
+            saveStore(); renderRules(box);
+            msg(n ? `導入了 ${n} 條${off ? `，其中 ${off} 條會換字、「送去寫 tag 之前」只能刪，先關著` : ''}` : '檔案裡沒有正則');
+        } catch (e) {
+            msg('❌ 讀不了這個檔：' + e.message);
+        }
+        ev.target.value = '';
+    });
     localizeLive(box);
 }
 

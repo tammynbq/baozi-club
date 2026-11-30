@@ -78,6 +78,7 @@ export function store() {
     s.params ??= {};      // 沒裝智繪姬時，參數存這裡
     s.prompts ??= [];
     s.looks ??= { global: [], cards: {} };
+    s.rules ??= [];       // 🔁 正則（2.30.0）
     s.looks.global ??= [];
     s.looks.cards ??= {};
     return s;
@@ -1004,11 +1005,63 @@ function personaText() {
 }
 
 function stripForTags(text) {
-    return String(text || '')
+    const s = String(text || '')
         .replace(THINK, '')
-        .replace(/<[^>]+>/g, '')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
+        // 智繪姬先生完圖會把它的 tag 寫進正文（一帆 11/30：429 之後包子重生，讀到智繪姬的 tag 被帶著跑）
+        .replace(/<images>[\s\S]*?<\/images>/gi, '')
+        .replace(/<image\b[^>]*>[\s\S]*?<\/image>/gi, '')
+        .replace(/<pic>[\s\S]*?<\/pic>/gi, '')
+        .replace(/image###[\s\S]*?###/g, '')
+        .replace(/^[ \t]*regex[ \t]*[:：].*$/gim, '')
+        .replace(/<font\b[^>]*>\s*\[[^\]\n]*\]\s*<\/font>/gi, '');
+    // 她的「送去寫 tag 之前」規則套在拿掉 HTML 之前（像 <status>…</status> 這種才切得到）
+    return applyRules(s, 'send').replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// ---------- 🔁 正則（2.30.0，一帆 11/30） ----------
+// store().rules = [{ id, name, regex, find, flags, replace, where, on }]
+// where：send＝送去寫 tag 之前（只能刪，不能換字——換字藏詞躲審核這種不做）、reply＝模型回來之後、nai＝送 NovelAI 之前
+
+export const RULE_WHERE = { send: '送去寫 tag 之前（只能刪）', reply: '模型回來之後', nai: '送 NovelAI 之前' };
+const unesc = (s) => String(s ?? '').replace(/\\([stn\\])/g, (m, c) => (c === 's' ? ' ' : c === 't' ? '\t' : c === 'n' ? '\n' : '\\'));
+const reEsc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** 一行規則：「/規則/旗標=換成」是正則，「字=換成」是普通替換。 */
+export function parseRuleLine(line) {
+    const t = String(line || '').replace(/\r$/, '');
+    const m = t.match(/^\/((?:\\.|[^\\/])+)\/([dgimsuy]*)=([\s\S]*)$/);
+    if (m) return { regex: true, find: m[1], flags: m[2], replace: m[3] };
+    const i = t.indexOf('=');
+    if (i <= 0 || !t.slice(0, i).trim()) return null;
+    return { regex: false, find: t.slice(0, i).trim(), flags: '', replace: t.slice(i + 1) };
+}
+
+export function ruleLine(r) {
+    return r.regex ? `/${r.find}/${r.flags || ''}=${r.replace || ''}` : `${r.find}=${r.replace || ''}`;
+}
+
+export function ruleRegex(r) {
+    if (r.regex) {
+        const f = (r.flags || '').replace(/[^dgimsuy]/g, '');
+        return new RegExp(r.find, f.includes('g') ? f : f + 'g');
+    }
+    return new RegExp(reEsc(unesc(r.find)), 'g');
+}
+
+/** 照順序套用這一步的規則（壞掉的規則跳過）。 */
+export function applyRules(text, where) {
+    let out = String(text ?? '');
+    for (const r of store().rules || []) {
+        if (!r?.on || r.where !== where || !r.find) continue;
+        let re;
+        try { re = ruleRegex(r); } catch { continue; }
+        try {
+            if (where === 'send') out = out.replace(re, '');
+            else if (r.regex) out = out.replace(re, unesc(r.replace));
+            else out = out.replace(re, () => unesc(r.replace));
+        } catch { /* 這條壞了就跳過 */ }
+    }
+    return out;
 }
 
 // 一帆用簡體寫預設（11/24：{{角色设定}} 包子不認、原樣送出去了），所以每個變數簡繁都收
@@ -1502,13 +1555,27 @@ export async function writeTags(mesText, opt = {}) {
     const log = { chat: chatKey(), mesId: opt.mesId, prompt: prompt.name, api: `${profile.name || ''}・${profile.model || ''}`,
         demand: vars.用戶需求, sent: named, skipped };
     let reply = '';
-    try {
-        // 包子預設的回得短；匯入的（像一帆那份）每張圖前面還有一大段思考，給多一點
-        reply = await callModel(profile, msgs, { maxTokens: prompt.id === 'builtin' ? 2000 : 8192, temperature: 0.8 });
-    } catch (e) {
-        addLog({ ...log, error: e.message }).catch(() => {});
-        throw e;
+    // 太擠（429／503）就自己等一下再試，最多 3 次（一帆 11/30）
+    for (let attempt = 0; ; attempt++) {
+        try {
+            // 包子預設的回得短；匯入的（像一帆那份）每張圖前面還有一大段思考，給多一點
+            reply = await callModel(profile, msgs, { maxTokens: prompt.id === 'builtin' ? 2000 : 8192, temperature: 0.8 });
+            break;
+        } catch (e) {
+            const crowded = [429, 503].includes(e.status) || /\b429\b|resource exhausted|overloaded|too many requests/i.test(e.message || '');
+            if (crowded && attempt < 3) {
+                const wait = [5, 10, 20][attempt];
+                opt.onStatus?.(`太擠了（${e.status || 429}），${wait} 秒後重試（${attempt + 1}/3）…`);
+                await sleep(wait * 1000);
+                opt.onStatus?.(`副 API 在讀正文寫 tag…（第 ${attempt + 2} 次）`);
+                continue;
+            }
+            addLog({ ...log, error: (attempt ? `試了 ${attempt + 1} 次：` : '') + e.message }).catch(() => {});
+            throw e;
+        }
     }
+    const raw = reply;
+    reply = applyRules(reply, 'reply');
     let pics;
     let notes = [];
     if (bbh) {
@@ -1519,7 +1586,7 @@ export async function writeTags(mesText, opt = {}) {
         pics = parsePics(reply);
     }
     const bad = bbh ? '模型沒照格式回 JSON' : '模型沒照格式回 tag';
-    addLog({ ...log, reply, count: pics.length, notes, ...(pics.length ? {} : { error: bad }) }).catch(() => {});
+    addLog({ ...log, reply: raw, ...(raw !== reply ? { replyAfter: reply } : {}), count: pics.length, notes, ...(pics.length ? {} : { error: bad }) }).catch(() => {});
     if (!pics.length) throw new Error(bad + '：' + reply.replace(THINK, '').trim().slice(0, 80));
     pics.notes = notes;
     for (const pic of pics) {
@@ -2103,7 +2170,7 @@ export async function makeTags(mesId, { thenDraw = false, demand = '' } = {}) {
     busy.set(mesId, '副 API 在讀正文寫 tag…');
     renderMes(mesId);
     try {
-        const pics = await writeTags(mes.mes, { mesId, demand });
+        const pics = await writeTags(mes.mes, { mesId, demand, onStatus: (st) => { busy.set(mesId, st); renderMes(mesId); } });
         const items = pics.map(p => ({ id: Math.random().toString(36).slice(2, 10), scene: p.scene, tags: p.tags, nsfw: !!p.nsfw,
             after: p.after || 0, anchor: p.anchor || '', ...(p.size ? { size: p.size } : {}) }));
         if (pics.notes?.length) toast(pics.notes.join('\n') + '\n（生圖設定 → 📇 角色外貌檔案 可以改）', 'success');
@@ -2138,6 +2205,8 @@ export async function drawItem(mesId, itemId, opt = {}) {
     // 畫的時候照「現在的 tag」判斷（她在 🏷️ 改過也算數）：有露骨的 tag 照實畫，沒有就清水（負面加 nsfw）
     const nsfw = isExplicit(item.tags);
     const prep = prepTags(item.tags, cardKey(), nsfw);
+    prep.base = applyRules(prep.base, 'nai');
+    prep.chars = prep.chars.map(c => ({ ...c, prompt: applyRules(c.prompt, 'nai') }));
     const from = opt.seedFrom;
     const extra = { nsfw, chars: prep.chars, extraUC: prep.uc, size: item.size || '' };
     const { body, meta } = buildRequest(prep.base, from ? { params: from.params, artist: from.artist, seed: from.seed, ...extra } : extra);

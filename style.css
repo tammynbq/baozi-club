@@ -2506,6 +2506,11 @@ body.baozi-powersave .bzp-painter { animation: none; background-position: 100% 0
 .bzp-log-card > * { flex: none; }
 .bzp-log-sent summary { cursor: pointer; }
 .bzp-pill-st { opacity: .7; }
+.bzp-rule { border: 1px solid var(--SmartThemeBorderColor, #ccc); border-radius: 10px; padding: 6px 10px; margin: 6px 0; display: flex; flex-direction: column; gap: 4px; }
+.bzp-rule.off { opacity: .55; }
+.bzp-rule-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bzp-rule-head label { flex: 1; min-width: 8em; }
+.bzp-rule-head select { max-width: 13em; }
 .bzp-prof { border: 1px solid var(--SmartThemeBorderColor, #ccc); border-radius: 10px; padding: 6px 10px; margin: 6px 0; }
 .bzp-prof summary { cursor: pointer; }
 .bzp-prof-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; margin: 8px 0 4px; }

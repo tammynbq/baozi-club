@@ -14,7 +14,16 @@ function toast(msg, kind = 'info') {
 
 const EXT = { 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
 
-/** 轉成 jpg（一帆 #162：檔案小很多，NovelAI 藏在 png 裡的提示詞也不會帶出去）。轉不了就照原檔。 */
+// 存 png 還是 jpg（2.29.3，一帆 11/30：要原本的 png，拿去 NovelAI 官網看提示詞）：存在這支手機，預設 png
+const JPG_KEY = 'baozi_save_jpg';
+export function saveAsJpg() {
+    try { return localStorage.getItem(JPG_KEY) === '1'; } catch { return false; }
+}
+export function setSaveAsJpg(on) {
+    try { localStorage.setItem(JPG_KEY, on ? '1' : '0'); } catch { /* 存不了就算了 */ }
+}
+
+/** 轉成 jpg（檔案小很多，NovelAI 藏在 png 裡的提示詞也不會帶出去）。轉不了就照原檔。 */
 async function toJpeg(blob) {
     if (blob.type === 'image/jpeg') return blob;
     const url = URL.createObjectURL(blob);
@@ -41,7 +50,7 @@ async function toJpeg(blob) {
 }
 
 /**
- * 把一張圖存到手機（轉成 jpg）。
+ * 把一張圖存到手機（預設照原檔 png，設定裡選了才轉 jpg）。
  * @param src 圖的網址（同網域、blob:）或 Blob
  * @returns 'share'｜'cancel'｜'download'
  */
@@ -52,7 +61,7 @@ export async function saveImage(src, base = 'baozi') {
         if (!res.ok) throw new Error('讀不到這張圖');
         blob = await res.blob();
     }
-    blob = await toJpeg(blob);
+    if (saveAsJpg()) blob = await toJpeg(blob);
     const type = blob.type || 'image/png';
     const name = `${base}-${Date.now()}.${EXT[type] || 'png'}`;
     try {

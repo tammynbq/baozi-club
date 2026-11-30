@@ -12,6 +12,7 @@ import {
     profileBook, PROFILE_FIELDS,
 } from './pics.js';
 import { listLogs, logLine, openLog } from './picslog.js';
+import { saveAsJpg, setSaveAsJpg } from './savefile.js';
 
 const maskKey = (k) => (k ? '••••' + String(k).slice(-4) : '（沒填）');
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -51,6 +52,9 @@ export function renderPicsScreen(container, ui) {
                 <div class="baozi-setup-section-title">📜 寫 tag 的紀錄</div>
                 <div id="bzp-set-logs"></div>
                 <hr class="bzp-hr">
+                <div class="baozi-setup-section-title">⬇️ 存到手機</div>
+                <div id="bzp-set-save"></div>
+                <hr class="bzp-hr">
                 <div class="baozi-setup-section-title">🧹 清掉舊的生圖</div>
                 <div id="bzp-set-clean"></div>
             </div>
@@ -72,6 +76,7 @@ export function renderPicsScreen(container, ui) {
     renderLooks(container.querySelector('#bzp-set-looks'));
     renderProfiles(container.querySelector('#bzp-set-profiles'));
     renderLogs(container.querySelector('#bzp-set-logs'));
+    renderSave(container.querySelector('#bzp-set-save'));
     renderClean(container.querySelector('#bzp-set-clean'));
     localizeLive(container);
 }
@@ -95,6 +100,23 @@ async function renderLogs(box) {
 
 
 // ---------- 🧹 清掉舊的生圖（2.26.0） ----------
+
+function renderSave(box) {
+    const jpg = saveAsJpg();
+    box.innerHTML = `
+        <div class="bzp-cats">
+            <button class="baozi-tag-chip ${jpg ? '' : 'active'}" data-jpg="0">PNG（帶提示詞）</button>
+            <button class="baozi-tag-chip ${jpg ? 'active' : ''}" data-jpg="1">JPG（檔案小）</button>
+        </div>
+        <div class="baozi-setup-hint">PNG 是 NovelAI 畫出來的原檔，拖進 NovelAI 官網看得到當時的提示詞和參數；JPG 小很多，但提示詞不會帶出去。存進 iPhone「照片」有時會被轉掉，要留提示詞的話選「儲存到檔案」最保險。</div>`;
+    box.onclick = (ev) => {
+        const b = ev.target.closest('[data-jpg]');
+        if (!b) return;
+        setSaveAsJpg(b.dataset.jpg === '1');
+        renderSave(box);
+    };
+    localizeLive(box);
+}
 
 function renderClean(box) {
     const pr = prefs();

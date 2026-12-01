@@ -63,7 +63,17 @@ const DEFAULT_PREFS = {
     blockTags: '',        // 永遠不要出現的 tag（逗號或換行分開），畫之前拿掉
     cleanDays: 0,         // 🧹 幾天前的生圖自動刪掉（0＝不刪）
     ctxCount: 1,          // {{上下文}} 帶前面幾則 AI 訊息（一帆 11/25：智繪姬裡她設的是 1）
+    maxTokens: 0,         // 寫 tag 回覆最長幾 token（0＝自動：內建 2000、匯入的 8192；一帆 12/1）
 };
+
+export const MAX_TOKENS_RANGE = [256, 65536];
+
+/** 寫 tag 那次回覆最長幾 token：設定裡填了就照填的，沒填（0）照提示詞決定。 */
+export function tagMaxTokens(prompt) {
+    const n = Math.round(Number(prefs().maxTokens) || 0);
+    if (n > 0) return Math.max(MAX_TOKENS_RANGE[0], Math.min(MAX_TOKENS_RANGE[1], n));
+    return prompt?.id === 'builtin' ? 2000 : 8192;
+}
 
 /** 不是祕密的東西放酒館的擴充設定：prefs、提示詞、固定外貌。 */
 export function store() {
@@ -1557,8 +1567,8 @@ export async function writeTags(mesText, opt = {}) {
     // 太擠（429／503）就自己等一下再試，最多 3 次（一帆 11/30）
     for (let attempt = 0; ; attempt++) {
         try {
-            // 包子預設的回得短；匯入的（像一帆那份）每張圖前面還有一大段思考，給多一點
-            reply = await callModel(profile, msgs, { maxTokens: prompt.id === 'builtin' ? 2000 : 8192, temperature: 0.8 });
+            // 包子預設的回得短；匯入的（像一帆那份）每張圖前面還有一大段思考，給多一點；設定裡自己填了就照填的
+            reply = await callModel(profile, msgs, { maxTokens: tagMaxTokens(prompt), temperature: 0.8 });
             break;
         } catch (e) {
             const crowded = [429, 503].includes(e.status) || /\b429\b|resource exhausted|overloaded|too many requests/i.test(e.message || '');

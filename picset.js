@@ -10,6 +10,7 @@ import {
     currentParams, usingLine, openArtistPicker, allPrompts, currentPrompt, BUILTIN_PROMPT,
     cardKey, seedLooks, renderAll, writeParams, paramGroups, chatu8Characters, linkedLooks, countText, cleanOldImages,
     profileBook, PROFILE_FIELDS, RULE_WHERE, parseRuleLine, ruleLine, ruleRegex, chatu8,
+    MAX_TOKENS_RANGE,
 } from './pics.js';
 import { listLogs, logLine, openLog } from './picslog.js';
 import { saveAsJpg, setSaveAsJpg } from './savefile.js';
@@ -361,6 +362,9 @@ function renderTagPrefs(box) {
         <div class="bzp-label">{{上下文}} 帶前面幾則 AI 訊息</div>
         <div class="bzp-count"><input type="number" data-k="ctxCount" value="${pr.ctxCount ?? 1}" min="0" max="10"> 則</div>
         <div class="baozi-setup-hint">提示詞裡有 {{上下文}} 才用得到（智繪姬的預設常有）；畫的那一則本身在 {{正文}} 裡，不會重複送。</div>
+        <div class="bzp-label">回覆最長幾 token</div>
+        <div class="bzp-count"><input type="number" data-k="maxTokens" value="${pr.maxTokens || ''}" min="${MAX_TOKENS_RANGE[0]}" max="${MAX_TOKENS_RANGE[1]}" step="256" placeholder="自動" style="width:96px"> token</div>
+        <div class="baozi-setup-hint">空著＝自動：包子內建的提示詞 2000、匯入的預設 8192。tag 寫到一半就斷（開了思考的模型，思考也算在這裡面）就調大，例如 16000；太大有的站會報錯。</div>
         <div class="bzp-label">什麼時候畫</div>
         <div class="bzp-cats">
             <button class="baozi-tag-chip ${pr.auto ? '' : 'active'}" data-auto="0">✋ 手動：按了才寫 tag、按了才畫</button>
@@ -387,6 +391,13 @@ function renderTagPrefs(box) {
         const k = ev.target.dataset.k;
         if (k === 'blockTags') {
             pr.blockTags = ev.target.value;
+            saveStore();
+            return;
+        }
+        if (k === 'maxTokens') {
+            const n = Math.round(Number(ev.target.value) || 0);
+            pr.maxTokens = n > 0 ? Math.max(MAX_TOKENS_RANGE[0], Math.min(MAX_TOKENS_RANGE[1], n)) : 0;
+            ev.target.value = pr.maxTokens || '';
             saveStore();
             return;
         }

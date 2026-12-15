@@ -2,7 +2,8 @@
 // 🏠 桌面（club 的首頁）
 // ============================================================
 // 最上面「今天」總覽卡：時鐘、日期農曆、天氣，下面一排小格子（明天、包子幣、下一個節日）；
-// 接著是常用的 App 圖示（不用滑到底）；再下面是老公此刻、今日推薦／力推、這個月、聊天室最新兩句。
+// 接著是常用的 App 圖示（不用滑到底）；再下面是老公此刻、今日運勢、今日推薦／力推、在一起、這個月、聊天室最新兩句。
+// 🔮 今日運勢（2.32.0）：每天第一次是籤筒，點了搖一搖 → POST /club/fortune/draw，小包子說一句、老公解籤（大包子存著，一天一次）
 // 資料一次跟大包子要（GET /club/desktop），每一塊各自讀不到也不影響其他塊。
 // ============================================================
 
@@ -108,6 +109,58 @@ function crewWidget(list, mainName) {
                     <img class="bz-av bz-av-sm" src="${esc(mediaUrl(h.avatar))}" alt="">
                     <div>${esc(h.name)}</div>
                 </div>`).join('')}
+        </div>`;
+}
+
+function fortuneWidget(f) {
+    if (!f) return '';
+    if (!f.drawn) {
+        return `
+            <div class="bz-w bz-wide bz-fortune bz-fortune-cup" data-fortune>
+                <div class="bz-cup"><i></i><i></i><i></i><i></i><i></i><b>籤</b></div>
+                <div>
+                    <div class="bz-t">🔮 今日運勢</div>
+                    <div class="bz-ptitle">搖一搖，抽今天的籤</div>
+                    <div class="bz-sub">小包子幫你看看今天的運氣～</div>
+                </div>
+            </div>`;
+    }
+    const h = f.husband || {};
+    return `
+        <div class="bz-w bz-wide bz-fortune bz-fortune-open">
+            <div class="bz-fortune-top">
+                <div class="bz-seal"><small>第 ${f.no} 籤</small><b>${esc(f.grade)}</b></div>
+                <div class="bz-fortune-list">
+                    <div><span class="bz-yi">宜</span>${esc(f.yi)}</div>
+                    <div><span class="bz-ji">忌</span>${esc(f.ji)}</div>
+                    <div><span class="bz-lk">幸運</span>${esc(f.lucky?.kind || '')}：${esc(f.lucky?.value || '')}</div>
+                </div>
+            </div>
+            <div class="bz-bao">🥟 ${esc(f.bao)}</div>
+            ${h.line ? `
+            <div class="bz-jie">
+                ${h.avatar ? `<img class="bz-av bz-av-sm" src="${esc(mediaUrl(h.avatar))}" alt="">` : ''}
+                <div><div class="bz-t">${esc(h.name)}幫你解籤</div><div class="bz-sub" data-raw>${esc(h.line)}</div></div>
+            </div>` : ''}
+        </div>`;
+}
+
+function togetherWidget(tg) {
+    if (!tg) return '';
+    const next = tg.next
+        ? `<div class="bz-sub">${esc(tg.next.label)}<br>${tg.next.days === 0 ? '就是今天 🎉' : `還有 ${tg.next.days} 天`}</div>` : '';
+    if (tg.days) {
+        return `
+            <div class="bz-w bz-together">
+                <div class="bz-t">💕 跟${esc(tg.name)}在一起</div>
+                <div class="bz-big">${tg.days}<small> 天</small></div>
+                ${next}
+            </div>`;
+    }
+    return `
+        <div class="bz-w bz-together">
+            <div class="bz-t">💕 ${esc(tg.name)}</div>
+            ${tg.next ? `<div class="bz-big">${tg.next.days}<small> 天</small></div><div class="bz-sub">後是${esc(tg.next.label)}</div>` : ''}
         </div>`;
 }
 
@@ -230,7 +283,9 @@ export async function renderDesktop(container, ui) {
         grid.innerHTML = [
             husbandWidget(main),
             crewWidget(husbands, main?.name),
-            pickWidget(data.pick),
+            fortuneWidget(data.fortune),
+            pickWidget(data.pick).replace('bz-w bz-pick', 'bz-w bz-wide bz-pick'),
+            togetherWidget(data.together),
             monthWidget(data.month, me),
             chatWidget(data.chat),
         ].join('');
@@ -262,6 +317,24 @@ export async function renderDesktop(container, ui) {
     };
 
     grid.onclick = async (ev) => {
+        const cup = ev.target.closest('[data-fortune]');
+        if (cup) {                                     // 🔮 搖籤筒：先晃，籤掉出來再翻開
+            if (cup.dataset.busy) return;
+            cup.dataset.busy = '1';
+            cup.classList.add('shake');
+            const wait = new Promise(r => setTimeout(r, 1100));
+            try {
+                const [res] = await Promise.all([botFetch('/club/fortune/draw', { method: 'POST', body: {} }), wait]);
+                data.fortune = res;
+                draw();
+                grid.querySelector('.bz-fortune-open')?.classList.add('reveal');
+            } catch (e) {
+                cup.classList.remove('shake');
+                delete cup.dataset.busy;
+                alert(t(e.message));
+            }
+            return;
+        }
         const pickH = ev.target.closest('[data-pick-husband]');
         if (pickH) {
             main = husbands.find(h => h.name === pickH.dataset.pickHusband) || main;
